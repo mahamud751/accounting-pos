@@ -1,0 +1,675 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Tenant & Access
+// ─────────────────────────────────────────────────────────────────────────
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  companies   Company[]
+  memberships Membership[]
+  auditEvents AuditEvent[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships      Membership[]
+  createdJournals  Journal[]    @relation("JournalCreatedBy")
+  approvedJournals Journal[]    @relation("JournalApprovedBy")
+  postedJournals   Journal[]    @relation("JournalPostedBy")
+  auditEvents      AuditEvent[]
+}
+
+enum Role {
+  OWNER
+  CFO
+  ACCOUNTANT
+  BOOKKEEPER
+  AR_OFFICER
+  AP_OFFICER
+  TREASURER
+  AUDITOR
+  EMPLOYEE
+}
+
+model Membership {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String
+  role           Role
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+}
+
+model Company {
+  id                   String   @id @default(cuid())
+  organizationId       String
+  name                 String
+  code                 String
+  baseCurrency         String   @default("USD")
+  locale               String   @default("en-US")
+  timezone             String   @default("UTC")
+  fiscalYearStartMonth Int      @default(1)
+  active               Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  fiscalYears       FiscalYear[]
+  accounts          Account[]
+  costCenters       CostCenter[]
+  customers         Customer[]
+  vendors           Vendor[]
+  taxCodes          TaxCode[]
+  journals          Journal[]
+  salesInvoices     SalesInvoice[]
+  purchaseBills     PurchaseBill[]
+  receipts          Receipt[]
+  payments          Payment[]
+  financialAccounts FinancialAccount[]
+  sequences         DocumentSequence[]
+  reconciliations   Reconciliation[]
+
+  @@unique([organizationId, code])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Accounting setup
+// ─────────────────────────────────────────────────────────────────────────
+
+enum PeriodStatus {
+  OPEN
+  SOFT_CLOSED
+  HARD_CLOSED
+}
+
+model FiscalYear {
+  id        String   @id @default(cuid())
+  companyId String
+  name      String
+  startDate DateTime @db.Date
+  endDate   DateTime @db.Date
+  isClosed  Boolean  @default(false)
+
+  company Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  periods AccountingPeriod[]
+
+  @@unique([companyId, name])
+}
+
+model AccountingPeriod {
+  id           String       @id @default(cuid())
+  fiscalYearId String
+  companyId    String
+  name         String
+  startDate    DateTime     @db.Date
+  endDate      DateTime     @db.Date
+  status       PeriodStatus @default(OPEN)
+
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId], references: [id], onDelete: Cascade)
+  journals   Journal[]
+
+  @@unique([fiscalYearId, name])
+  @@index([companyId, startDate])
+}
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+enum NormalBalance {
+  DEBIT
+  CREDIT
+}
+
+model Account {
+  id               String        @id @default(cuid())
+  companyId        String
+  code             String
+  name             String
+  type             AccountType
+  subtype          String?
+  normalBalance    NormalBalance
+  parentId         String?
+  isControlAccount Boolean       @default(false)
+  controlType      String? // AR, AP, BANK, INVENTORY - used to block direct manual posting
+  active           Boolean       @default(true)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  company  Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  parent   Account?  @relation("AccountHierarchy", fields: [parentId], references: [id])
+  children Account[] @relation("AccountHierarchy")
+
+  journalLines      JournalLine[]
+  salesInvoiceLines SalesInvoiceLine[]
+  billLines         BillLine[]
+  financialAccounts FinancialAccount[]
+  taxCodesOutput    TaxCode[]          @relation("TaxCodeOutputAccount")
+
+  @@unique([companyId, code])
+  @@index([companyId, type])
+}
+
+model CostCenter {
+  id        String  @id @default(cuid())
+  companyId String
+  code      String
+  name      String
+  active    Boolean @default(true)
+
+  company      Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  journalLines JournalLine[]
+
+  @@unique([companyId, code])
+}
+
+enum TaxAppliesTo {
+  SALES
+  PURCHASE
+  BOTH
+}
+
+model TaxCode {
+  id          String       @id @default(cuid())
+  companyId   String
+  code        String
+  name        String
+  ratePercent Decimal      @db.Decimal(9, 4)
+  appliesTo   TaxAppliesTo
+  accountId   String
+  active      Boolean      @default(true)
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  account           Account            @relation("TaxCodeOutputAccount", fields: [accountId], references: [id])
+  salesInvoiceLines SalesInvoiceLine[]
+  billLines         BillLine[]
+
+  @@unique([companyId, code])
+}
+
+enum DocType {
+  JOURNAL
+  INVOICE
+  BILL
+  RECEIPT
+  PAYMENT
+  CREDIT_NOTE
+}
+
+model DocumentSequence {
+  id        String  @id @default(cuid())
+  companyId String
+  docType   DocType
+  prefix    String
+  nextValue Int     @default(1)
+  padding   Int     @default(5)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, docType])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// General Ledger
+// ─────────────────────────────────────────────────────────────────────────
+
+enum JournalStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  POSTED
+  REJECTED
+  REVERSED
+}
+
+enum JournalSource {
+  MANUAL
+  OPENING
+  SALES_INVOICE
+  RECEIPT
+  PURCHASE_BILL
+  PAYMENT
+  ADJUSTMENT
+  REVERSAL
+}
+
+model Journal {
+  id             String        @id @default(cuid())
+  companyId      String
+  periodId       String
+  number         String
+  date           DateTime      @db.Date
+  memo           String?
+  status         JournalStatus @default(DRAFT)
+  source         JournalSource @default(MANUAL)
+  sourceId       String?
+  reversalOfId   String?       @unique
+  createdById    String
+  approvedById   String?
+  postedById     String?
+  submittedAt    DateTime?
+  approvedAt     DateTime?
+  postedAt       DateTime?
+  rejectedReason String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  company    Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  period     AccountingPeriod @relation(fields: [periodId], references: [id])
+  createdBy  User             @relation("JournalCreatedBy", fields: [createdById], references: [id])
+  approvedBy User?            @relation("JournalApprovedBy", fields: [approvedById], references: [id])
+  postedBy   User?            @relation("JournalPostedBy", fields: [postedById], references: [id])
+  reversalOf Journal?         @relation("JournalReversal", fields: [reversalOfId], references: [id])
+  reversedBy Journal?         @relation("JournalReversal")
+
+  lines        JournalLine[]
+  salesInvoice SalesInvoice?
+  purchaseBill PurchaseBill?
+  receipt      Receipt?
+  payment      Payment?
+
+  @@unique([companyId, number])
+  @@index([companyId, date])
+  @@index([companyId, status])
+}
+
+model JournalLine {
+  id           String  @id @default(cuid())
+  journalId    String
+  lineNo       Int
+  accountId    String
+  costCenterId String?
+  customerId   String?
+  vendorId     String?
+  description  String?
+  debit        Decimal @default(0) @db.Decimal(20, 6)
+  credit       Decimal @default(0) @db.Decimal(20, 6)
+
+  journal    Journal     @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  account    Account     @relation(fields: [accountId], references: [id])
+  costCenter CostCenter? @relation(fields: [costCenterId], references: [id])
+  customer   Customer?   @relation(fields: [customerId], references: [id])
+  vendor     Vendor?     @relation(fields: [vendorId], references: [id])
+
+  @@index([accountId])
+  @@index([journalId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Accounts Receivable
+// ─────────────────────────────────────────────────────────────────────────
+
+model Customer {
+  id               String   @id @default(cuid())
+  companyId        String
+  code             String
+  name             String
+  email            String?
+  phone            String?
+  billingAddress   String?
+  currency         String   @default("USD")
+  paymentTermsDays Int      @default(30)
+  creditLimit      Decimal? @db.Decimal(20, 6)
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now())
+
+  company      Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoices     SalesInvoice[]
+  receipts     Receipt[]
+  journalLines JournalLine[]
+
+  @@unique([companyId, code])
+}
+
+enum InvoiceStatus {
+  DRAFT
+  APPROVED
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  VOID
+}
+
+model SalesInvoice {
+  id          String        @id @default(cuid())
+  companyId   String
+  customerId  String
+  journalId   String?       @unique
+  number      String
+  date        DateTime      @db.Date
+  dueDate     DateTime      @db.Date
+  status      InvoiceStatus @default(DRAFT)
+  currency    String        @default("USD")
+  subtotal    Decimal       @default(0) @db.Decimal(20, 6)
+  taxTotal    Decimal       @default(0) @db.Decimal(20, 6)
+  total       Decimal       @default(0) @db.Decimal(20, 6)
+  amountPaid  Decimal       @default(0) @db.Decimal(20, 6)
+  memo        String?
+  createdById String
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  company             Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer            Customer             @relation(fields: [customerId], references: [id])
+  journal             Journal?             @relation(fields: [journalId], references: [id])
+  lines               SalesInvoiceLine[]
+  receiptApplications ReceiptApplication[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([companyId, dueDate])
+}
+
+model SalesInvoiceLine {
+  id               String  @id @default(cuid())
+  invoiceId        String
+  lineNo           Int
+  description      String
+  quantity         Decimal @default(1) @db.Decimal(20, 6)
+  unitPrice        Decimal @default(0) @db.Decimal(20, 6)
+  taxCodeId        String?
+  revenueAccountId String
+  amount           Decimal @default(0) @db.Decimal(20, 6)
+  taxAmount        Decimal @default(0) @db.Decimal(20, 6)
+
+  invoice        SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  taxCode        TaxCode?     @relation(fields: [taxCodeId], references: [id])
+  revenueAccount Account      @relation(fields: [revenueAccountId], references: [id])
+}
+
+enum PaymentMethod {
+  BANK_TRANSFER
+  CASH
+  CARD
+  MOBILE_MONEY
+  CHEQUE
+  OTHER
+}
+
+model Receipt {
+  id                 String        @id @default(cuid())
+  companyId          String
+  customerId         String
+  journalId          String?       @unique
+  financialAccountId String
+  number             String
+  date               DateTime      @db.Date
+  amount             Decimal       @db.Decimal(20, 6)
+  unappliedAmount    Decimal       @db.Decimal(20, 6)
+  method             PaymentMethod @default(BANK_TRANSFER)
+  memo               String?
+  createdById        String
+  createdAt          DateTime      @default(now())
+
+  company          Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer         Customer             @relation(fields: [customerId], references: [id])
+  financialAccount FinancialAccount     @relation(fields: [financialAccountId], references: [id])
+  journal          Journal?             @relation(fields: [journalId], references: [id])
+  applications     ReceiptApplication[]
+
+  @@unique([companyId, number])
+}
+
+model ReceiptApplication {
+  id        String  @id @default(cuid())
+  receiptId String
+  invoiceId String
+  amount    Decimal @db.Decimal(20, 6)
+
+  receipt Receipt      @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  invoice SalesInvoice @relation(fields: [invoiceId], references: [id])
+
+  @@unique([receiptId, invoiceId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Accounts Payable
+// ─────────────────────────────────────────────────────────────────────────
+
+model Vendor {
+  id               String   @id @default(cuid())
+  companyId        String
+  code             String
+  name             String
+  email            String?
+  phone            String?
+  address          String?
+  currency         String   @default("USD")
+  paymentTermsDays Int      @default(30)
+  bankDetails      String?
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now())
+
+  company      Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  bills        PurchaseBill[]
+  payments     Payment[]
+  journalLines JournalLine[]
+
+  @@unique([companyId, code])
+}
+
+enum BillStatus {
+  DRAFT
+  APPROVED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  VOID
+}
+
+model PurchaseBill {
+  id          String     @id @default(cuid())
+  companyId   String
+  vendorId    String
+  journalId   String?    @unique
+  number      String
+  vendorRef   String?
+  date        DateTime   @db.Date
+  dueDate     DateTime   @db.Date
+  status      BillStatus @default(DRAFT)
+  currency    String     @default("USD")
+  subtotal    Decimal    @default(0) @db.Decimal(20, 6)
+  taxTotal    Decimal    @default(0) @db.Decimal(20, 6)
+  total       Decimal    @default(0) @db.Decimal(20, 6)
+  amountPaid  Decimal    @default(0) @db.Decimal(20, 6)
+  memo        String?
+  createdById String
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  company             Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vendor              Vendor               @relation(fields: [vendorId], references: [id])
+  journal             Journal?             @relation(fields: [journalId], references: [id])
+  lines               BillLine[]
+  paymentApplications PaymentApplication[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([companyId, dueDate])
+}
+
+model BillLine {
+  id               String  @id @default(cuid())
+  billId           String
+  lineNo           Int
+  description      String
+  quantity         Decimal @default(1) @db.Decimal(20, 6)
+  unitPrice        Decimal @default(0) @db.Decimal(20, 6)
+  taxCodeId        String?
+  expenseAccountId String
+  amount           Decimal @default(0) @db.Decimal(20, 6)
+  taxAmount        Decimal @default(0) @db.Decimal(20, 6)
+
+  bill           PurchaseBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+  taxCode        TaxCode?     @relation(fields: [taxCodeId], references: [id])
+  expenseAccount Account      @relation(fields: [expenseAccountId], references: [id])
+}
+
+model Payment {
+  id                 String        @id @default(cuid())
+  companyId          String
+  vendorId           String
+  journalId          String?       @unique
+  financialAccountId String
+  number             String
+  date               DateTime      @db.Date
+  amount             Decimal       @db.Decimal(20, 6)
+  unappliedAmount    Decimal       @db.Decimal(20, 6)
+  method             PaymentMethod @default(BANK_TRANSFER)
+  memo               String?
+  createdById        String
+  createdAt          DateTime      @default(now())
+
+  company          Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vendor           Vendor               @relation(fields: [vendorId], references: [id])
+  financialAccount FinancialAccount     @relation(fields: [financialAccountId], references: [id])
+  journal          Journal?             @relation(fields: [journalId], references: [id])
+  applications     PaymentApplication[]
+
+  @@unique([companyId, number])
+}
+
+model PaymentApplication {
+  id        String  @id @default(cuid())
+  paymentId String
+  billId    String
+  amount    Decimal @db.Decimal(20, 6)
+
+  payment Payment      @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  bill    PurchaseBill @relation(fields: [billId], references: [id])
+
+  @@unique([paymentId, billId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Banking & Reconciliation
+// ─────────────────────────────────────────────────────────────────────────
+
+enum FinancialAccountType {
+  BANK
+  CASH
+  MOBILE_MONEY
+  CARD
+}
+
+model FinancialAccount {
+  id             String               @id @default(cuid())
+  companyId      String
+  accountId      String
+  name           String
+  type           FinancialAccountType @default(BANK)
+  currency       String               @default("USD")
+  bankName       String?
+  accountNumber  String?
+  openingBalance Decimal              @default(0) @db.Decimal(20, 6)
+  active         Boolean              @default(true)
+  createdAt      DateTime             @default(now())
+
+  company         Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  glAccount       Account           @relation(fields: [accountId], references: [id])
+  transactions    BankTransaction[]
+  receipts        Receipt[]
+  payments        Payment[]
+  reconciliations Reconciliation[]
+}
+
+enum BankTransactionStatus {
+  UNMATCHED
+  MATCHED
+  RECONCILED
+}
+
+model BankTransaction {
+  id                   String                @id @default(cuid())
+  financialAccountId   String
+  date                 DateTime              @db.Date
+  description          String
+  counterparty         String?
+  amount               Decimal               @db.Decimal(20, 6)
+  status               BankTransactionStatus @default(UNMATCHED)
+  matchedJournalLineId String?
+  reconciliationId     String?
+  importBatch          String?
+  createdAt            DateTime              @default(now())
+
+  financialAccount FinancialAccount @relation(fields: [financialAccountId], references: [id], onDelete: Cascade)
+  reconciliation   Reconciliation?  @relation(fields: [reconciliationId], references: [id])
+
+  @@index([financialAccountId, status])
+  @@index([financialAccountId, date])
+}
+
+enum ReconciliationStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+model Reconciliation {
+  id                 String               @id @default(cuid())
+  companyId          String
+  financialAccountId String
+  periodEnd          DateTime             @db.Date
+  statementBalance   Decimal              @db.Decimal(20, 6)
+  bookBalance        Decimal              @db.Decimal(20, 6)
+  status             ReconciliationStatus @default(IN_PROGRESS)
+  completedById      String?
+  completedAt        DateTime?
+  createdAt          DateTime             @default(now())
+
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  financialAccount FinancialAccount  @relation(fields: [financialAccountId], references: [id])
+  transactions     BankTransaction[]
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Audit
+// ─────────────────────────────────────────────────────────────────────────
+
+model AuditEvent {
+  id             String   @id @default(cuid())
+  organizationId String
+  companyId      String?
+  userId         String?
+  action         String
+  entityType     String
+  entityId       String
+  before         Json?
+  after          Json?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id])
+
+  @@index([organizationId, createdAt])
+  @@index([entityType, entityId])
+}

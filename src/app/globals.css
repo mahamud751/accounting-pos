@@ -1,26 +1,160 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #eef1f6;
+  --surface: #ffffff;
+  --surface-muted: #f5f7fb;
+  --foreground: #0b1220;
+  --muted-foreground: #5b6578;
+  --border: #e4e8ef;
+  --border-strong: #cfd6e3;
+
+  --navy-950: #070b14;
+  --navy-900: #0c1220;
+  --navy-800: #141c30;
+  --navy-700: #1c2744;
+
+  --action: #3b5bfd;
+  --action-hover: #2746e8;
+  --action-foreground: #ffffff;
+  --action-soft: #eef1ff;
+
+  --positive: #0c9a6a;
+  --positive-bg: #e4f7ef;
+  --risk: #e11d48;
+  --risk-bg: #fde8ec;
+  --warning: #c9780a;
+  --warning-bg: #fef3e2;
+  --info: #3b5bfd;
+  --info-bg: #eef1ff;
+  --neutral: #5b6578;
+  --neutral-bg: #eef0f4;
+
+  --radius: 0.75rem;
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
   --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+
+  --color-navy-950: var(--navy-950);
+  --color-navy-900: var(--navy-900);
+  --color-navy-800: var(--navy-800);
+  --color-navy-700: var(--navy-700);
+
+  --color-action: var(--action);
+  --color-action-hover: var(--action-hover);
+  --color-action-foreground: var(--action-foreground);
+  --color-action-soft: var(--action-soft);
+
+  --color-positive: var(--positive);
+  --color-positive-bg: var(--positive-bg);
+  --color-risk: var(--risk);
+  --color-risk-bg: var(--risk-bg);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-neutral: var(--neutral);
+  --color-neutral-bg: var(--neutral-bg);
+
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-instrument);
+
+  --shadow-card: 0 1px 2px rgba(11, 18, 32, 0.04), 0 8px 24px rgba(11, 18, 32, 0.04);
+  --shadow-float: 0 16px 40px rgba(11, 18, 32, 0.12);
+  --radius-lg: var(--radius);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+* {
+  border-color: var(--border);
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  font-feature-settings: "tnum" 1, "cv11" 1, "ss01" 1;
+  letter-spacing: -0.011em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--action) 22%, white);
+  color: var(--foreground);
+}
+
+:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+thead.sticky-header th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.table-scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.table-scroll::-webkit-scrollbar {
+  height: 8px;
+}
+
+.table-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+.font-display {
+  font-family: var(--font-display), ui-serif, Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -0.03em;
+}
+
+.login-mesh {
+  background-color: var(--navy-950);
+  background-image:
+    radial-gradient(ellipse 80% 60% at 10% -10%, rgba(59, 91, 253, 0.38), transparent 55%),
+    radial-gradient(ellipse 50% 40% at 90% 10%, rgba(12, 154, 106, 0.18), transparent 50%),
+    radial-gradient(ellipse 40% 50% at 70% 90%, rgba(59, 91, 253, 0.12), transparent 55%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: auto, auto, auto, 48px 48px, 48px 48px;
+}
+
+.canvas-glow {
+  background-image: radial-gradient(ellipse 80% 50% at 50% -20%, rgba(59, 91, 253, 0.07), transparent 60%);
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fade-up 0.45s ease-out both;
 }
